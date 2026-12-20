@@ -178,25 +178,28 @@
     }
 
     function find_player() {
-        if (!player || !player.isConnected) {
-            player = document.getElementById("movie_player")
-                || document.querySelector(".html5-video-player")
-                || document.querySelector("#player");
+        const moviePlayer = document.getElementById("movie_player") || document.querySelector(".html5-video-player");
+        if (moviePlayer) {
+            player = moviePlayer;
+            return player;
+        }
+        if (player && !player.isConnected) {
+            player = null;
         }
         return player;
     }
 
     function video_instance() {
         const p = find_player();
-        if (!video || !video.isConnected) {
-            video = p?.querySelector('video.html5-main-video')
-                || p?.querySelector('video')
-                || document.querySelector('video.html5-main-video')
-                || document.querySelector('video');
-            if (video && !video.dataset._liveCatchUpBound) {
+        const mainVideo = p?.querySelector('video.html5-main-video') || p?.querySelector('video');
+        if (mainVideo && mainVideo !== video) {
+            video = mainVideo;
+            if (!video.dataset._liveCatchUpBound) {
                 video.dataset._liveCatchUpBound = 'true';
                 video.addEventListener('ratechange', onPlaybackRateChange);
             }
+        } else if (video && !video.isConnected) {
+            video = null;
         }
         return video;
     }
