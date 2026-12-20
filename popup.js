@@ -8,7 +8,29 @@ import(chrome.runtime.getURL('common.js')).then(common =>
     )
 );
 
+function setupPermissionBanner() {
+    const banner = document.getElementById('perm_banner');
+    const grantBtn = document.getElementById('grant_perm');
+    if (!banner || !grantBtn || !chrome.permissions) return;
+
+    const req = { origins: ['https://www.youtube.com/*', 'https://m.youtube.com/*'] };
+    chrome.permissions.contains(req, granted => {
+        if (!granted) {
+            banner.style.display = 'block';
+        }
+    });
+
+    grantBtn.addEventListener('click', () => {
+        chrome.permissions.request(req, granted => {
+            if (granted) {
+                banner.style.display = 'none';
+            }
+        });
+    });
+}
+
 function main(common, settings, progress, data) {
+    setupPermissionBanner();
     const row_class = 'row';
     const cell_class1 = 'cell1';
     const cell_class2 = 'cell2';

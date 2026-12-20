@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YouTube Live Stream Latency Mitigator",
-  "version": "1.24.1",
+  "version": "1.24.2",
   "description": "__MSG_appDesc__",
   "default_locale": "en",
   "icons": {
@@ -9,6 +9,10 @@
     "48": "icons/48.png",
     "128": "icons/128.png"
   },
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://m.youtube.com/*"
+  ],
   "content_scripts": [
     {
       "js": [
@@ -20,13 +24,24 @@
         "https://m.youtube.com/*"
       ],
       "all_frames": true
+    },
+    {
+      "js": [
+        "inject.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*"
+      ],
+      "all_frames": true
     }
   ],
   "web_accessible_resources": [
     {
       "resources": [
-        "common.js",
-        "inject.js"
+        "common.js"
       ],
       "matches": [
         "https://www.youtube.com/*",

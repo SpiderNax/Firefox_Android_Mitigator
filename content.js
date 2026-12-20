@@ -43,27 +43,12 @@ function main(common) {
         document.dispatchEvent(new CustomEvent('_live_catch_up_load_settings', { detail }));
     }
 
-    let detect_interval;
-
     chrome.storage.onChanged.addListener(loadSettings);
 
     document.addEventListener('_live_catch_up_init', () => {
-        clearInterval(detect_interval);
-        detect_interval = setInterval(() => {
-            const player = document.getElementById("movie_player") || document.querySelector(".html5-video-player");
-            if (!player) {
-                return;
-            }
-
-            clearInterval(detect_interval);
-
-            loadSettings();
-        }, 500);
+        loadSettings();
     });
 
-    const s = document.createElement('script');
-    s.id = '_live_catch_up';
-    s.src = chrome.runtime.getURL('inject.js');
-    s.onload = () => s.remove();
-    (document.head || document.documentElement).append(s);
+    // Also push initial settings once in case inject.js already initialized first
+    loadSettings();
 }

@@ -179,21 +179,58 @@
 
     function find_player() {
         if (!player || !player.isConnected) {
-            player = document.getElementById("movie_player") || document.querySelector(".html5-video-player");
+            player = document.getElementById("movie_player")
+                || document.querySelector(".html5-video-player")
+                || document.querySelector("#player");
         }
         return player;
     }
 
     function video_instance() {
         const p = find_player();
-        if ((!video || !video.isConnected) && p) {
-            video = p.querySelector('video.html5-main-video') || p.querySelector('video');
+        if (!video || !video.isConnected) {
+            video = p?.querySelector('video.html5-main-video')
+                || p?.querySelector('video')
+                || document.querySelector('video.html5-main-video')
+                || document.querySelector('video');
             if (video && !video.dataset._liveCatchUpBound) {
                 video.dataset._liveCatchUpBound = 'true';
                 video.addEventListener('ratechange', onPlaybackRateChange);
             }
         }
         return video;
+    }
+
+    function get_video_buffer_health(v) {
+        if (!v || !v.buffered || v.buffered.length === 0) return NaN;
+        const t = v.currentTime;
+        for (let i = 0; i < v.buffered.length; i++) {
+            if (v.buffered.start(i) <= t + 0.5 && t <= v.buffered.end(i)) {
+                return Math.max(0, v.buffered.end(i) - t);
+            }
+        }
+        return Math.max(0, v.buffered.end(v.buffered.length - 1) - t);
+    }
+
+    function get_video_seekable_end(v) {
+        if (!v || !v.seekable || v.seekable.length === 0) return NaN;
+        return v.seekable.end(v.seekable.length - 1);
+    }
+
+    function is_live_stream(p, stats_for_nerds, progress_state, v) {
+        if (stats_for_nerds) {
+            if (stats_for_nerds.live_latency_style === '') return true;
+            if (stats_for_nerds.live_latency_secs != null && Number.isFinite(Number.parseFloat(stats_for_nerds.live_latency_secs))) return true;
+        }
+        if (p?.getVideoData?.()?.isLive === true) return true;
+        if (p?.getPlayerResponse?.()?.videoDetails?.isLive === true) return true;
+        if (progress_state && progress_state.isAtLiveHead !== undefined && Number.isFinite(progress_state.seekableEnd) && progress_state.seekableEnd > 0) {
+            if (p?.getDuration?.() === 0 || document.querySelector('.ytp-live-badge, .ytm-time-display-live, .live-badge-text')) {
+                return true;
+            }
+        }
+        if (v && v.duration === Infinity) return true;
+        return false;
     }
 
     function format_time(seconds) {
@@ -284,11 +321,12 @@
     const ui_buttons = [button_playbackrate, button_latency, button_health, button_current, msg_current, button_estimation];
     const mobile_overlay = document.createElement('div');
     mobile_overlay.className = '_live_catch_up_mobile_overlay';
-    mobile_overlay.style.cssText = 'position:absolute;top:8px;left:8px;z-index:60;display:none;align-items:center;gap:2px;padding:2px 6px;border-radius:4px;background:rgba(0,0,0,0.55);font-size:12px;line-height:1.4;pointer-events:none;';
+    mobile_overlay.style.cssText = 'position:absolute;top:8px;left:8px;z-index:2147483647;display:none;align-items:center;gap:2px;padding:2px 6px;border-radius:4px;background:rgba(0,0,0,0.65);font-size:12px;line-height:1.4;pointer-events:none;';
     let ui_mode = null; // 'desktop' | 'mobile' | null
 
     function attach_ui(p) {
-        if (!p) return;
+        const host = p || video_instance()?.parentElement;
+        if (!host) return;
 
         // Check if desktop UI is available and already attached
         if (ui_mode === 'desktop' && button_playbackrate.isConnected) {
@@ -302,8 +340,8 @@
             area = time_display.querySelector('div.ytwPlayerTimeDisplayLiveDot');
             button_live_badge = time_display.querySelector('div.ytwPlayerTimeDisplayLiveDot > div');
         } else {
-            area = p.querySelector('div.ytp-time-display:has(button.ytp-live-badge) div.ytp-time-wrapper');
-            button_live_badge = p.querySelector('button.ytp-live-badge');
+            area = host.querySelector('div.ytp-time-display:has(button.ytp-live-badge) div.ytp-time-wrapper');
+            button_live_badge = host.querySelector('button.ytp-live-badge');
         }
 
         if (area && button_live_badge) {
@@ -326,7 +364,7 @@
         }
 
         // Mobile (m.youtube.com) or fallback overlay inside player
-        if (ui_mode === 'mobile' && mobile_overlay.parentNode === p) {
+        if (ui_mode === 'mobile' && mobile_overlay.parentNode === host) {
             return;
         }
         for (const elem of ui_buttons) {
@@ -338,10 +376,10 @@
             elem.style.pointerEvents = elem === button_current ? 'auto' : 'none';
             mobile_overlay.appendChild(elem);
         }
-        if (getComputedStyle(p).position === 'static') {
-            p.style.position = 'relative';
+        if (getComputedStyle(host).position === 'static') {
+            host.style.position = 'relative';
         }
-        p.appendChild(mobile_overlay);
+        host.appendChild(mobile_overlay);
         ui_mode = 'mobile';
     }
 
@@ -366,40 +404,48 @@
         if (settings.enabled || settings.skip || settings.showPlaybackRate || settings.showLatency || settings.showHealth || settings.showEstimation || settings.showCurrent) {
             interval = setInterval(() => {
                 const p = find_player();
-                if (p && typeof p.getStatsForNerds === 'function' && typeof p.getProgressState === 'function') {
-                    attach_ui(p);
-                    const stats_for_nerds = p.getStatsForNerds();
-                    if (stats_for_nerds && stats_for_nerds.live_latency_style === '') {
-                        const latency = Number.parseFloat(stats_for_nerds.live_latency_secs);
-                        const health = Number.parseFloat(stats_for_nerds.buffer_health_seconds);
-                        const progress_state = p.getProgressState();
-                        const smoothThreathold = settings.smoothAuto ? calc_threathold() * 2 : settings.smoothThreathold;
+                const v = video_instance();
+                if (!p && !v) return;
 
-                        if (settings.enabled) {
-                            set_playbackRate(settings.playbackRate, health, settings.smooth, smoothThreathold, progress_state.isAtLiveHead);
-                        } else {
-                            reset_playbackRate();
-                        }
+                attach_ui(p);
 
-                        if (settings.skip) {
-                            skip_if_over_threathold(progress_state.seekableEnd - progress_state.current, settings.skipThreathold);
-                        }
+                const stats_for_nerds = typeof p?.getStatsForNerds === 'function' ? p.getStatsForNerds() : null;
+                const progress_state = typeof p?.getProgressState === 'function' ? p.getProgressState() : null;
 
-                        const want_update = interval_count++ % 4 === 0;
-                        settings.showPlaybackRate ? update_playbackRate(settings.playbackRate) : hide_playbackRate();
-                        settings.showLatency ? (want_update && update_latency(latency, progress_state.isAtLiveHead)) : hide_latency();
-                        settings.showHealth ? (want_update && update_health(health, settings.enabled, smoothThreathold)) : hide_health();
-                        settings.showEstimation ? (want_update && update_estimation(progress_state.seekableEnd, progress_state.current, progress_state.isAtLiveHead)) : hide_estimation();
-                        settings.showCurrent ? update_current(progress_state.current, progress_state.seekableEnd, progress_state.isAtLiveHead, p.getVideoData?.()?.video_id) : hide_current();
-                        update_mobile_overlay_visibility();
+                if (is_live_stream(p, stats_for_nerds, progress_state, v)) {
+                    const current = Number.isFinite(progress_state?.current) ? progress_state.current : (v ? v.currentTime : NaN);
+                    const seekableEnd = Number.isFinite(progress_state?.seekableEnd) ? progress_state.seekableEnd : get_video_seekable_end(v);
+                    const rawLatency = Number.parseFloat(stats_for_nerds?.live_latency_secs);
+                    const latency = Number.isFinite(rawLatency) ? rawLatency : (Number.isFinite(seekableEnd) && Number.isFinite(current) ? Math.max(0, seekableEnd - current) : NaN);
+                    const rawHealth = Number.parseFloat(stats_for_nerds?.buffer_health_seconds);
+                    const health = Number.isFinite(rawHealth) ? rawHealth : get_video_buffer_health(v);
+                    const isAtLiveHead = typeof progress_state?.isAtLiveHead === 'boolean' ? progress_state.isAtLiveHead : (Number.isFinite(latency) ? latency <= 2.5 : true);
+                    const smoothThreathold = settings.smoothAuto ? calc_threathold() * 2 : settings.smoothThreathold;
+
+                    if (settings.enabled) {
+                        set_playbackRate(settings.playbackRate, health, settings.smooth, smoothThreathold, isAtLiveHead);
                     } else {
-                        hide_playbackRate();
-                        hide_latency();
-                        hide_health();
-                        hide_estimation();
-                        hide_current();
-                        update_mobile_overlay_visibility();
+                        reset_playbackRate();
                     }
+
+                    if (settings.skip && Number.isFinite(seekableEnd) && Number.isFinite(current)) {
+                        skip_if_over_threathold(seekableEnd - current, settings.skipThreathold);
+                    }
+
+                    const want_update = interval_count++ % 4 === 0;
+                    settings.showPlaybackRate ? update_playbackRate(settings.playbackRate) : hide_playbackRate();
+                    settings.showLatency ? (want_update && Number.isFinite(latency) && update_latency(latency, isAtLiveHead)) : hide_latency();
+                    settings.showHealth ? (want_update && Number.isFinite(health) && update_health(health, settings.enabled, smoothThreathold)) : hide_health();
+                    settings.showEstimation ? (want_update && Number.isFinite(seekableEnd) && Number.isFinite(current) && update_estimation(seekableEnd, current, isAtLiveHead)) : hide_estimation();
+                    settings.showCurrent ? update_current(current, seekableEnd, isAtLiveHead, p?.getVideoData?.()?.video_id) : hide_current();
+                    update_mobile_overlay_visibility();
+                } else {
+                    hide_playbackRate();
+                    hide_latency();
+                    hide_health();
+                    hide_estimation();
+                    hide_current();
+                    update_mobile_overlay_visibility();
                 }
             }, 250);
         } else {
@@ -419,10 +465,8 @@
 
     const detect_interval = setInterval(() => {
         const p = find_player();
-        if (!p || typeof p.getStatsForNerds !== 'function') return;
-
         const v = video_instance();
-        if (!v) return;
+        if (!p && !v) return;
 
         clearInterval(detect_interval);
 
