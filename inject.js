@@ -220,6 +220,26 @@
         return v.seekable.end(v.seekable.length - 1);
     }
 
+    function calc_latency(stats_for_nerds, progress_state, seekableEnd, current) {
+        const rawLatency = Number.parseFloat(stats_for_nerds?.live_latency_secs);
+        if (Number.isFinite(rawLatency) && rawLatency > 0) {
+            return rawLatency;
+        }
+        const ingestion = Number(progress_state?.ingestionTime);
+        if (Number.isFinite(ingestion) && ingestion > 1e9) {
+            const ingestionSec = ingestion > 1e12 ? ingestion / 1000 : ingestion;
+            const est = Date.now() / 1000 - ingestionSec;
+            if (Number.isFinite(est) && est >= 0 && est < 86400) {
+                return est;
+            }
+        }
+        if (Number.isFinite(seekableEnd) && Number.isFinite(current)) {
+            const diff = Math.max(0, seekableEnd - current);
+            if (diff > 0) return diff;
+        }
+        return Number.isFinite(rawLatency) ? rawLatency : 0;
+    }
+
     function is_live_stream(p, stats_for_nerds, progress_state, v) {
         if (stats_for_nerds) {
             if (stats_for_nerds.live_latency_style === '') return true;
@@ -418,8 +438,7 @@
                 if (is_live_stream(p, stats_for_nerds, progress_state, v)) {
                     const current = Number.isFinite(progress_state?.current) ? progress_state.current : (v ? v.currentTime : NaN);
                     const seekableEnd = Number.isFinite(progress_state?.seekableEnd) ? progress_state.seekableEnd : get_video_seekable_end(v);
-                    const rawLatency = Number.parseFloat(stats_for_nerds?.live_latency_secs);
-                    const latency = Number.isFinite(rawLatency) ? rawLatency : (Number.isFinite(seekableEnd) && Number.isFinite(current) ? Math.max(0, seekableEnd - current) : NaN);
+                    const latency = calc_latency(stats_for_nerds, progress_state, seekableEnd, current);
                     const rawHealth = Number.parseFloat(stats_for_nerds?.buffer_health_seconds);
                     const health = Number.isFinite(rawHealth) ? rawHealth : get_video_buffer_health(v);
                     const isAtLiveHead = typeof progress_state?.isAtLiveHead === 'boolean' ? progress_state.isAtLiveHead : (Number.isFinite(latency) ? latency <= 2.5 : true);
